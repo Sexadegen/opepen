@@ -11,7 +11,7 @@ php sales.php --full   # first build, or a full rebuild
 php sales.php          # incremental update when sales.json is already complete
 ```
 
-After `sales.json` is on the server, **Download updated sales.json** fetches new sales, downloads the updated file, and writes it on the server when the directory is writable. Replace the server file with the download if you keep the upload copy yourself.
+After `sales.json` is on the server, **Download updated sales.json** fetches new sales, downloads the updated file, and writes it on the server when the directory is writable. The button stays hidden until you press Control-U (the Control key, not Command). Replace the server file with the download if you keep the upload copy yourself.
 
 With no `sales.json`, the page still loads the collection and listings, and shows sale history as unavailable.
 

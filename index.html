@@ -39,7 +39,7 @@ tbody tr:hover{background:#1b1d1b}
 <p id="status">Loading…</p>
 <p id="listingsStatus" hidden></p>
 <p id="salesStatus" hidden></p>
-<button id="downloadSales" type="button">Download updated sales.json</button>
+<button id="downloadSales" type="button" hidden>Download updated sales.json</button>
 <p id="downloadStatus" hidden></p>
 <details>
 <summary>Edition overview (click a row to filter)</summary>
@@ -75,6 +75,13 @@ const $ = id => document.getElementById(id);
 const CONTRACT = '0x6339e5E072086621540D0362C4e3Cea0d643E114';
 let data, listings = {}, sales = {}, shown = 60;
 let listingsReady = false, salesReady = false;
+
+document.addEventListener('keydown', event => {
+  if (!event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key !== 'u' && event.key !== 'U') return;
+  event.preventDefault();
+  $('downloadSales').hidden = false;
+});
 
 const burned = t => t.b != null || t.o == null;
 const live = t => !burned(t);

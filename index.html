@@ -39,14 +39,14 @@ tbody tr:hover{background:#1b1d1b}
 <p id="status">Loading…</p>
 <p id="listingsStatus" hidden></p>
 <p id="salesStatus" hidden></p>
-<details open>
+<details>
 <summary>Edition overview (click a row to filter)</summary>
 <div class="scroll"><table>
 <thead><tr><th>Edition</th><th>Tokens</th><th>Live</th><th>Revealed</th><th>Unrevealed</th><th>Burned</th><th>Owners</th><th>Listed</th><th>Floor (ETH)</th></tr></thead>
 <tbody id="editions"></tbody>
 </table></div>
 </details>
-<details>
+<details open>
 <summary>Set overview (click a row to filter)</summary>
 <div class="scroll"><table>
 <thead><tr><th>Set</th><th>Artist</th><th>Type</th><th>Revealed</th><th>Tokens</th><th>Live</th><th>Burned</th><th>Owners</th><th>Avg 2024</th><th>Avg 2025</th><th>Avg 2026</th><th>Listed</th><th>Floor (ETH)</th></tr></thead>
@@ -97,7 +97,6 @@ const mintDate = m => {
   return y && mo && d ? new Date(y, mo - 1, d).toLocaleDateString() : '';
 };
 const londonYear = ts => +new Intl.DateTimeFormat('en-GB', {timeZone: 'Europe/London', year: 'numeric'}).format(new Date(ts * 1000));
-const short = addr => addr ? addr.slice(0, 6) + '…' + addr.slice(-4) : '';
 
 function mediaUrl(src) {
   if (!src) return '';
@@ -266,27 +265,30 @@ function render() {
   $('grid').replaceChildren(...list.slice(0, shown).map(t => {
     const card = document.createElement('article');
     card.className = 'card';
-    card.append(mediaNode(t));
     const body = document.createElement('div');
     const link = document.createElement('a');
     link.target = '_blank';
     link.rel = 'noopener';
     link.href = 'https://opensea.io/assets/ethereum/' + (data.contract || CONTRACT) + '/' + t.id;
-    link.textContent = '#' + t.id + ' on OpenSea';
+    link.textContent = '#' + t.id;
     body.append(link);
     const info = document.createElement('div');
     info.style.padding = '4px 0';
-    line(info, 'Edition ' + t.e + (t.r ? ' · Revealed' : ' · Unrevealed'), 'meta');
-    if (burned(t)) line(info, 'Burned · not owned', 'burned');
-    else if (t.o) line(info, 'Owner ' + short(t.o), 'meta');
     if (t.r) {
-      line(info, [t.n, t.a, t.v].filter(Boolean).join(' · '));
-      if (t.d) line(info, 'Revealed ' + mintDate(t.d), 'mint');
+      const setDetails = [t.n, t.a, t.v].filter(Boolean).join(' · ');
+      if (setDetails) line(info, setDetails);
     }
-    if (t.y && t.y !== 'png') line(info, 'Media ' + t.y, 'meta');
-    if (t.m) line(info, 'Minted ' + mintDate(t.m), 'mint');
+    line(info, 'Edition ' + t.e, 'meta');
+    if (t.r) line(info, t.d ? 'Revealed ' + mintDate(t.d) : 'Revealed', 'mint');
+    else line(info, 'Unrevealed', 'mint');
+    body.append(info);
+    card.append(body);
+    card.append(mediaNode(t));
+    const foot = document.createElement('div');
+    if (t.y) line(foot, 'Media ' + t.y, 'meta');
+    if (burned(t)) line(foot, 'Burned · not owned', 'burned');
     const listing = listings[t.id];
-    if (listing) line(info, +listing.price.toFixed(4) + ' ' + listing.currency, 'price');
+    if (listing) line(foot, +listing.price.toFixed(4) + ' ' + listing.currency, 'price');
     const history = sales[t.id] || [];
     if (history.length) {
       const last = history[0];
@@ -297,18 +299,17 @@ function render() {
       const when = document.createElement('small');
       when.textContent = new Date(last.timestamp * 1000).toLocaleDateString() + ' · ' + history.length + ' sale' + (history.length === 1 ? '' : 's');
       sale.append(when);
-      info.append(sale);
+      foot.append(sale);
       if (id !== '') history.slice(1).forEach(s => {
         const extra = document.createElement('small');
         extra.style.display = 'block';
         extra.textContent = (+s.price.toFixed(4)) + ' ' + s.currency + ' · ' + new Date(s.timestamp * 1000).toLocaleDateString();
-        info.append(extra);
+        foot.append(extra);
       });
     } else if (salesReady && id !== '') {
-      line(info, 'No recorded sales', 'meta');
+      line(foot, 'No recorded sales', 'meta');
     }
-    body.append(info);
-    card.append(body);
+    card.append(foot);
     return card;
   }));
 }

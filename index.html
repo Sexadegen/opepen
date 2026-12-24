@@ -44,7 +44,7 @@ tbody tr:hover{background:#1b1d1b}
 <details>
 <summary>Edition overview (click a row to filter)</summary>
 <div class="scroll"><table>
-<thead><tr><th>Edition</th><th>Tokens</th><th>Live</th><th>Revealed</th><th>Unrevealed</th><th>Burned</th><th>Owners</th><th>Listed</th><th>Floor (ETH)</th></tr></thead>
+<thead><tr><th>Edition</th><th>Tokens</th><th>Live</th><th>Revealed</th><th>Unrevealed</th><th>Burned</th><th>Owners</th><th>Avg 2024</th><th>Avg 2025</th><th>Avg 2026</th><th>Listed</th><th>Floor (ETH)</th></tr></thead>
 <tbody id="editions"></tbody>
 </table></div>
 </details>
@@ -150,6 +150,9 @@ function overview() {
       group.filter(t => !t.r).length,
       group.filter(burned).length,
       ownersOf(group),
+      avgEth(group, 2024),
+      avgEth(group, 2025),
+      avgEth(group, 2026),
       listedCount(group),
       floorOf(group)
     ], () => { $('edition').value = String(size); shown = 60; render(); });

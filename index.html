@@ -63,6 +63,7 @@ tbody tr:hover{background:#1b1d1b}
 <label><input id="hideUnrevealed" type="checkbox" checked> Hide unrevealed</label>
 <select id="sort">
 <option value="price" selected>Price: low to high</option>
+<option value="age">Age: Oldest to Newest</option>
 </select>
 </div>
 <p id="sortnote" hidden>Price sort uses the current ETH or WETH listing price, low to high. Unlisted tokens, and listings in other currencies, come after those listings, then by token ID.</p>
@@ -221,6 +222,7 @@ function render() {
   const by = $('sort').value;
   $('sortnote').hidden = by !== 'price';
   list.sort((a, b) => by === 'price' ? (eth(listings[a.id]) - eth(listings[b.id]) || a.id - b.id)
+    : by === 'age' ? (a.m < b.m ? -1 : a.m > b.m ? 1 : a.id - b.id)
     : a.id - b.id);
   $('count').textContent = $('listed').checked && !listingsReady
     ? 'Listed only needs current listings, which are unavailable.'
@@ -244,21 +246,13 @@ function render() {
     line(body, 'Edition ' + t.e, 'meta');
     if (t.r) line(body, t.d ? 'Revealed ' + mintDate(t.d) : 'Revealed', 'mint');
     else line(body, 'Unrevealed', 'mint');
-    if (t.y) line(body, 'Media ' + t.y, 'meta');
     const listing = listings[t.id];
     if (listing) line(body, +listing.price.toFixed(4) + ' ' + listing.currency, 'price');
     if (burned(t)) line(body, 'Burned · not owned', 'burned');
     const history = sales[t.id] || [];
     if (history.length) {
       const last = history[0];
-      const sale = document.createElement('span');
-      sale.className = 'sale';
-      sale.style.display = 'block';
-      sale.textContent = 'Last sale ' + (+last.price.toFixed(4)) + ' ' + last.currency;
-      const when = document.createElement('small');
-      when.textContent = new Date(last.timestamp * 1000).toLocaleDateString() + ' · ' + history.length + ' sale' + (history.length === 1 ? '' : 's');
-      sale.append(when);
-      body.append(sale);
+      line(body, 'Last sale ' + (+last.price.toFixed(4)) + ' ' + last.currency, 'sale');
     }
     card.append(body);
     return card;

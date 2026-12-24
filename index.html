@@ -29,6 +29,11 @@ td,th{padding:5px 12px;text-align:right;border-bottom:1px solid #282a27}
 td:first-child,th:first-child{text-align:left}
 tbody tr{cursor:pointer}
 tbody tr:hover{background:#1b1d1b}
+th[data-sort]{cursor:pointer;user-select:none;white-space:nowrap}
+th[data-sort]:hover{color:#d8c58a}
+th[data-sort][aria-sort]{color:#d8c58a}
+th[aria-sort="ascending"]::after{content:" ▲";font-size:11px}
+th[aria-sort="descending"]::after{content:" ▼";font-size:11px}
 .note{color:#d8c58a}
 #salesStatus,#listingsStatus,#downloadStatus{margin:0 0 8px}
 #downloadSales{margin:0 0 12px}
@@ -51,7 +56,7 @@ tbody tr:hover{background:#1b1d1b}
 <details open>
 <summary>Set overview (click a row to filter)</summary>
 <div class="scroll"><table>
-<thead><tr><th>Set</th><th>Artist</th><th>Type</th><th>Revealed</th><th>Tokens</th><th>Live</th><th>Burned</th><th>Owners</th><th>Avg 2024</th><th>Avg 2025</th><th>Avg 2026</th><th>Listed</th><th>Floor (ETH)</th></tr></thead>
+<thead><tr><th data-sort="set">Set</th><th>Artist</th><th>Type</th><th>Revealed</th><th>Burned</th><th>Owners</th><th data-sort="avg2024">Avg 2024</th><th data-sort="avg2025">Avg 2025</th><th data-sort="avg2026">Avg 2026</th><th data-sort="listed">Listed</th><th data-sort="floor">Floor (ETH)</th></tr></thead>
 <tbody id="sets"></tbody>
 </table></div>
 </details>
@@ -75,6 +80,7 @@ const $ = id => document.getElementById(id);
 const CONTRACT = '0x6339e5E072086621540D0362C4e3Cea0d643E114';
 let data, listings = {}, sales = {}, shown = 60;
 let listingsReady = false, salesReady = false;
+let setSort = {key: '', dir: 1};
 
 document.addEventListener('keydown', event => {
   if (!event.ctrlKey || event.metaKey || event.altKey) return;
@@ -139,6 +145,35 @@ function row(values, onClick) {
   return tr;
 }
 
+function missingSortValue(value) {
+  return value === '–' || value == null || value === '';
+}
+
+function compareSetSort(a, b) {
+  if (missingSortValue(a) || missingSortValue(b)) {
+    if (missingSortValue(a) && missingSortValue(b)) return 0;
+    return missingSortValue(a) ? 1 : -1;
+  }
+  return setSort.dir * (a - b);
+}
+
+function setSortValue(key, set, group) {
+  if (key === 'set') return set.id;
+  if (key === 'avg2024') return avgEth(group, 2024);
+  if (key === 'avg2025') return avgEth(group, 2025);
+  if (key === 'avg2026') return avgEth(group, 2026);
+  if (key === 'listed') return listedCount(group);
+  if (key === 'floor') return floorOf(group);
+  return null;
+}
+
+function paintSetSortHeaders() {
+  for (const th of $('sets').closest('table').querySelectorAll('th[data-sort]')) {
+    if (th.dataset.sort === setSort.key) th.setAttribute('aria-sort', setSort.dir === 1 ? 'ascending' : 'descending');
+    else th.removeAttribute('aria-sort');
+  }
+}
+
 function overview() {
   $('editions').replaceChildren(...data.editions.map(size => {
     const group = data.tokens.filter(t => t.e === size);
@@ -158,28 +193,34 @@ function overview() {
     ], () => { $('edition').value = String(size); shown = 60; render(); });
   }));
 
-  $('sets').replaceChildren(...data.sets.map(set => {
+  const setRows = data.sets.map(set => {
     const group = data.tokens.filter(t => t.s === set.id);
-    return row([
-      set.name,
-      set.artist,
-      set.type,
-      mintDate(set.revealed) || set.revealed,
-      group.length,
-      group.filter(live).length,
-      group.filter(burned).length,
-      ownersOf(group),
-      avgEth(group, 2024),
-      avgEth(group, 2025),
-      avgEth(group, 2026),
-      listedCount(group),
-      floorOf(group)
-    ], () => {
-      $('set').value = String(set.id);
-      shown = 60;
-      render();
-    });
-  }));
+    return {set, group};
+  });
+  if (setSort.key) {
+    setRows.sort((a, b) => compareSetSort(
+      setSortValue(setSort.key, a.set, a.group),
+      setSortValue(setSort.key, b.set, b.group)
+    ) || a.set.id - b.set.id);
+  }
+  $('sets').replaceChildren(...setRows.map(({set, group}) => row([
+    set.name,
+    set.artist,
+    set.type,
+    mintDate(set.revealed) || set.revealed,
+    group.filter(burned).length,
+    ownersOf(group),
+    avgEth(group, 2024),
+    avgEth(group, 2025),
+    avgEth(group, 2026),
+    listedCount(group),
+    floorOf(group)
+  ], () => {
+    $('set').value = String(set.id);
+    shown = 60;
+    render();
+  })));
+  paintSetSortHeaders();
 }
 
 function matches(t) {
@@ -379,6 +420,14 @@ async function loadListings() {
   }
   $('more').onclick = () => { shown += 60; render(); };
   $('downloadSales').onclick = downloadSales;
+  for (const th of $('sets').closest('table').querySelectorAll('th[data-sort]')) {
+    th.addEventListener('click', () => {
+      const key = th.dataset.sort;
+      if (setSort.key === key) setSort.dir *= -1;
+      else { setSort.key = key; setSort.dir = 1; }
+      overview();
+    });
+  }
   overview();
   render();
   $('status').textContent = data.tokens.length.toLocaleString() + ' Opepen Edition tokens loaded. Checking listings and sales…';

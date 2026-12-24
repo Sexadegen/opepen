@@ -1,20 +1,21 @@
 <?php
-// Refreshes sales.json from OpenSea sale events for Opepen Edition only.
+// Builds and serves sales.json from OpenSea sale events for Opepen Edition only.
 // CLI: php sales.php          incremental if the file is already complete, otherwise a full backfill
 //      php sales.php --full   rebuild the whole history
-// HTTP: serves sales.json, refreshing it when the file is older than 15 minutes.
+// HTTP: serves the existing sales.json. It does not refresh or rebuild on a normal request.
+//      sales.php?download=1  incremental update of an existing complete sales.json, then download it.
+// A missing history must be created with the CLI and uploaded. A full HTTP backfill can time out.
 
 const CONTRACT = '0x6339e5e072086621540d0362c4e3cea0d643e114';
 const SLUG = 'opepen-edition';
 const CHECKSUM = '0x6339e5E072086621540D0362C4e3Cea0d643E114';
-const TTL = 900;
 const FILE = __DIR__ . '/sales.json';
 
 $cli = PHP_SAPI === 'cli';
 $full = $cli && in_array('--full', $argv ?? [], true);
+$download = !$cli && isset($_GET['download']);
 
 if (!$cli) {
-    header('Content-Type: application/json');
     header('Cache-Control: no-store');
 }
 
@@ -23,12 +24,22 @@ function fail($message, $cli) {
         fwrite(STDERR, $message . "\n");
         exit(1);
     }
-    if (is_file(FILE)) {
-        readfile(FILE);
-        exit;
-    }
     http_response_code(503);
+    header('Content-Type: application/json');
     echo json_encode(['error' => $message, 'sales' => (object)[]]);
+    exit;
+}
+
+function serve_sales_file() {
+    header('Content-Type: application/json');
+    readfile(FILE);
+    exit;
+}
+
+function download_sales_json($json) {
+    header('Content-Type: application/json');
+    header('Content-Disposition: attachment; filename="sales.json"');
+    echo $json;
     exit;
 }
 
@@ -122,11 +133,17 @@ function write_sales($sales) {
     return $json;
 }
 
+if (!$cli && !$download) {
+    if (is_file(FILE)) serve_sales_file();
+    fail('sales.json is missing', $cli);
+}
+
 $existing = load_existing();
-$fresh = is_file(FILE) && time() - filemtime(FILE) < TTL;
-if (!$cli && !$full && $fresh && $existing) {
-    readfile(FILE);
-    exit;
+if ($download) {
+    set_time_limit(0);
+    if (!$existing || empty($existing['complete']) || empty($existing['sales'])) {
+        fail('Upload sales.json before downloading an update', $cli);
+    }
 }
 
 try {
@@ -134,6 +151,8 @@ try {
     if (!is_string($key) || $key === '') throw new Exception('OpenSea key is not configured');
 
     $rebuild = $full || !$existing || empty($existing['complete']) || empty($existing['sales']);
+    if ($download && $rebuild) throw new Exception('Upload sales.json before downloading an update');
+
     $sales = [];
     $seen = [];
     if (!$rebuild) {
@@ -183,7 +202,7 @@ try {
         $decoded = json_decode($json, true);
         fwrite(STDOUT, 'Wrote sales.json: ' . $decoded['count'] . ' sales, ' . count($decoded['sales']) . " tokens\n");
     } else {
-        echo $json;
+        download_sales_json($json);
     }
 } catch (Exception $e) {
     fail($e->getMessage(), $cli);

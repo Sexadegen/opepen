@@ -31,9 +31,7 @@ tbody tr{cursor:pointer}
 tbody tr:hover{background:#1b1d1b}
 th[data-sort]{cursor:pointer;user-select:none;white-space:nowrap}
 th[data-sort]:hover{color:#d8c58a}
-th[data-sort][aria-sort]{color:#d8c58a}
-th[aria-sort="ascending"]::after{content:" ▲";font-size:11px}
-th[aria-sort="descending"]::after{content:" ▼";font-size:11px}
+th[data-sort].is-sorted{color:#d8c58a}
 .note{color:#d8c58a}
 #salesStatus,#listingsStatus,#downloadStatus{margin:0 0 8px}
 #downloadSales{margin:0 0 12px}
@@ -80,7 +78,7 @@ const $ = id => document.getElementById(id);
 const CONTRACT = '0x6339e5E072086621540D0362C4e3Cea0d643E114';
 let data, listings = {}, sales = {}, shown = 60;
 let listingsReady = false, salesReady = false;
-let setSort = {key: '', dir: 1};
+let setSort = '';
 
 document.addEventListener('keydown', event => {
   if (!event.ctrlKey || event.metaKey || event.altKey) return;
@@ -96,7 +94,8 @@ const mintDate = m => {
   const [y, mo, d] = String(m || '').split('-').map(Number);
   return y && mo && d ? new Date(y, mo - 1, d).toLocaleDateString() : '';
 };
-const londonYear = ts => +new Intl.DateTimeFormat('en-GB', {timeZone: 'Europe/London', year: 'numeric'}).format(new Date(ts * 1000));
+const londonYearFormat = new Intl.DateTimeFormat('en-GB', {timeZone: 'Europe/London', year: 'numeric'});
+const londonYear = ts => +londonYearFormat.format(new Date(ts * 1000));
 
 function mediaUrl(src) {
   if (!src) return '';
@@ -149,28 +148,36 @@ function missingSortValue(value) {
   return value === '–' || value == null || value === '';
 }
 
-function compareSetSort(a, b) {
+function compareMissingLast(a, b) {
   if (missingSortValue(a) || missingSortValue(b)) {
     if (missingSortValue(a) && missingSortValue(b)) return 0;
     return missingSortValue(a) ? 1 : -1;
   }
-  return setSort.dir * (a - b);
+  return b - a;
 }
 
-function setSortValue(key, set, group) {
-  if (key === 'set') return set.id;
-  if (key === 'avg2024') return avgEth(group, 2024);
-  if (key === 'avg2025') return avgEth(group, 2025);
-  if (key === 'avg2026') return avgEth(group, 2026);
-  if (key === 'listed') return listedCount(group);
-  if (key === 'floor') return floorOf(group);
+function setAppeared(set, group) {
+  if (set.revealed) return String(set.revealed);
+  const reveals = group.map(t => t.d).filter(Boolean).sort();
+  if (reveals.length) return reveals[0];
+  const mints = group.map(t => t.m).filter(Boolean).sort();
+  if (mints.length) return mints[0];
   return null;
+}
+
+function compareSetRows(a, b) {
+  if (setSort === 'set') {
+    if (a.value && b.value && a.value !== b.value) return a.value < b.value ? -1 : 1;
+    if (a.value && !b.value) return -1;
+    if (!a.value && b.value) return 1;
+    return a.set.id - b.set.id;
+  }
+  return compareMissingLast(a.value, b.value) || a.set.id - b.set.id;
 }
 
 function paintSetSortHeaders() {
   for (const th of $('sets').closest('table').querySelectorAll('th[data-sort]')) {
-    if (th.dataset.sort === setSort.key) th.setAttribute('aria-sort', setSort.dir === 1 ? 'ascending' : 'descending');
-    else th.removeAttribute('aria-sort');
+    th.classList.toggle('is-sorted', th.dataset.sort === setSort);
   }
 }
 
@@ -195,28 +202,38 @@ function overview() {
 
   const setRows = data.sets.map(set => {
     const group = data.tokens.filter(t => t.s === set.id);
-    return {set, group};
+    return {
+      set,
+      group,
+      burned: group.filter(burned).length,
+      owners: ownersOf(group),
+      avg2024: avgEth(group, 2024),
+      avg2025: avgEth(group, 2025),
+      avg2026: avgEth(group, 2026),
+      listed: listedCount(group),
+      floor: floorOf(group),
+    };
   });
-  if (setSort.key) {
-    setRows.sort((a, b) => compareSetSort(
-      setSortValue(setSort.key, a.set, a.group),
-      setSortValue(setSort.key, b.set, b.group)
-    ) || a.set.id - b.set.id);
+  if (setSort) {
+    for (const item of setRows) {
+      item.value = setSort === 'set' ? setAppeared(item.set, item.group) : item[setSort];
+    }
+    setRows.sort(compareSetRows);
   }
-  $('sets').replaceChildren(...setRows.map(({set, group}) => row([
-    set.name,
-    set.artist,
-    set.type,
-    mintDate(set.revealed) || set.revealed,
-    group.filter(burned).length,
-    ownersOf(group),
-    avgEth(group, 2024),
-    avgEth(group, 2025),
-    avgEth(group, 2026),
-    listedCount(group),
-    floorOf(group)
+  $('sets').replaceChildren(...setRows.map(item => row([
+    item.set.name,
+    item.set.artist,
+    item.set.type,
+    mintDate(item.set.revealed) || item.set.revealed,
+    item.burned,
+    item.owners,
+    item.avg2024,
+    item.avg2025,
+    item.avg2026,
+    item.listed,
+    item.floor
   ], () => {
-    $('set').value = String(set.id);
+    $('set').value = String(item.set.id);
     shown = 60;
     render();
   })));
@@ -422,9 +439,7 @@ async function loadListings() {
   $('downloadSales').onclick = downloadSales;
   for (const th of $('sets').closest('table').querySelectorAll('th[data-sort]')) {
     th.addEventListener('click', () => {
-      const key = th.dataset.sort;
-      if (setSort.key === key) setSort.dir *= -1;
-      else { setSort.key = key; setSort.dir = 1; }
+      setSort = th.dataset.sort;
       overview();
     });
   }

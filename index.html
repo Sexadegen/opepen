@@ -17,7 +17,8 @@ select,input,button{background:#1b1d1b;color:inherit;border:1px solid #333630;bo
 .media-fallback{display:flex;align-items:center;justify-content:center;color:#9a988f;font-size:13px;text-align:center;padding:12px;box-sizing:border-box}
 .card div{padding:10px;font-size:13px}
 .card a{color:inherit}
-.price{font-size:16px;font-weight:600;color:#d8c58a}
+.price{font-size:16px;font-weight:600;color:#d8c58a;cursor:help;width:fit-content}
+.usd-tip{position:fixed;z-index:20;background:#2a2c28;color:#e8e6e1;border:1px solid #4a4c46;border-radius:6px;padding:4px 8px;font-size:12px;line-height:1.3;pointer-events:none;white-space:nowrap;box-shadow:0 4px 12px #0008}
 .sale{color:#c8c4b8}
 .sale small,.mint,.meta{display:block;color:#9a988f}
 .burned{color:#d28b7a}
@@ -79,6 +80,13 @@ const CONTRACT = '0x6339e5E072086621540D0362C4e3Cea0d643E114';
 let data, listings = {}, sales = {}, shown = 60;
 let listingsReady = false, salesReady = false;
 let setSort = '';
+// Coinbase public spot price: https://api.coinbase.com/v2/prices/ETH-USD/spot
+const ETH_USD_URL = 'https://api.coinbase.com/v2/prices/ETH-USD/spot';
+const usdFormat = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
+let ethUsdRate = null;
+let ethUsdPromise = null;
+let usdTip = null;
+let usdTipTarget = null;
 
 document.addEventListener('keydown', event => {
   if (!event.ctrlKey || event.metaKey || event.altKey) return;
@@ -285,7 +293,88 @@ function line(parent, text, cls) {
   parent.append(span);
 }
 
+function loadEthUsd() {
+  if (ethUsdRate != null) return Promise.resolve(ethUsdRate);
+  if (ethUsdPromise) return ethUsdPromise;
+  ethUsdPromise = fetch(ETH_USD_URL, {cache: 'no-store'})
+    .then(response => {
+      if (!response.ok) throw new Error('ETH/USD rate returned ' + response.status);
+      return response.json();
+    })
+    .then(json => {
+      const amount = Number(json && json.data && json.data.amount);
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error('ETH/USD rate missing');
+      ethUsdRate = amount;
+      return ethUsdRate;
+    })
+    .catch(() => {
+      ethUsdPromise = null;
+      return null;
+    });
+  return ethUsdPromise;
+}
+
+function hideUsdTip() {
+  usdTipTarget = null;
+  if (usdTip) usdTip.hidden = true;
+}
+
+function placeUsdTip(anchor) {
+  const box = anchor.getBoundingClientRect();
+  const tip = usdTip.getBoundingClientRect();
+  let left = box.left;
+  let top = box.top - tip.height - 6;
+  if (top < 8) top = box.bottom + 6;
+  if (left + tip.width > window.innerWidth - 8) left = window.innerWidth - tip.width - 8;
+  if (left < 8) left = 8;
+  usdTip.style.left = left + 'px';
+  usdTip.style.top = top + 'px';
+}
+
+function showUsdTip(anchor, text) {
+  if (!usdTip) {
+    usdTip = document.createElement('div');
+    usdTip.className = 'usd-tip';
+    usdTip.hidden = true;
+    usdTip.setAttribute('role', 'tooltip');
+    document.body.append(usdTip);
+  }
+  usdTip.textContent = text;
+  usdTip.hidden = false;
+  placeUsdTip(anchor);
+}
+
+function usdListingText(listing, rate) {
+  if (!['ETH', 'WETH'].includes(listing.currency) || rate == null) return 'USD price unavailable';
+  return usdFormat.format(listing.price * rate);
+}
+
+function bindListingUsdTip(span, listing) {
+  span.addEventListener('mouseenter', () => {
+    usdTipTarget = span;
+    if (ethUsdRate != null) {
+      showUsdTip(span, usdListingText(listing, ethUsdRate));
+      return;
+    }
+    loadEthUsd().then(rate => {
+      if (usdTipTarget !== span) return;
+      showUsdTip(span, usdListingText(listing, rate));
+    });
+  });
+  span.addEventListener('mouseleave', hideUsdTip);
+}
+
+function listingPriceLine(parent, listing) {
+  const span = document.createElement('span');
+  span.style.display = 'block';
+  span.className = 'price';
+  span.textContent = +listing.price.toFixed(4) + ' ' + listing.currency;
+  bindListingUsdTip(span, listing);
+  parent.append(span);
+}
+
 function render() {
+  hideUsdTip();
   let list = data.tokens.filter(matches);
   const by = $('sort').value;
   $('sortnote').hidden = by !== 'price';
@@ -315,7 +404,7 @@ function render() {
     if (t.r) line(body, t.d ? 'Revealed ' + mintDate(t.d) : 'Revealed', 'mint');
     else line(body, 'Unrevealed', 'mint');
     const listing = listings[t.id];
-    if (listing) line(body, +listing.price.toFixed(4) + ' ' + listing.currency, 'price');
+    if (listing) listingPriceLine(body, listing);
     if (burned(t)) line(body, 'Burned · not owned', 'burned');
     const history = sales[t.id] || [];
     if (history.length) {
@@ -437,6 +526,8 @@ async function loadListings() {
   }
   $('more').onclick = () => { shown += 60; render(); };
   $('downloadSales').onclick = downloadSales;
+  window.addEventListener('scroll', hideUsdTip, true);
+  window.addEventListener('resize', hideUsdTip);
   for (const th of $('sets').closest('table').querySelectorAll('th[data-sort]')) {
     th.addEventListener('click', () => {
       setSort = th.dataset.sort;
@@ -445,6 +536,7 @@ async function loadListings() {
   }
   overview();
   render();
+  loadEthUsd();
   $('status').textContent = data.tokens.length.toLocaleString() + ' Opepen Edition tokens loaded. Checking listings and sales…';
   await loadListings();
   await loadSales();

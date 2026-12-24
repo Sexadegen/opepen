@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Opepen Market</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#101110;color:#e8e6e1;font:15px/1.5 system-ui,sans-serif;padding:24px 16px;max-width:1200px;margin:auto}
+h1{margin:0;font-size:26px}
+p{color:#9a988f;margin:4px 0 16px}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}
+select,input,button{background:#1b1d1b;color:inherit;border:1px solid #333630;border-radius:6px;padding:7px 10px;font:inherit}
+input[type=number]{width:90px}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px}
+.card{background:#171917;border-radius:8px;overflow:hidden}
+.card img,.card video,.media-fallback{width:100%;aspect-ratio:1;object-fit:contain;display:block;background:#222}
+.media-fallback{display:flex;align-items:center;justify-content:center;color:#9a988f;font-size:13px;text-align:center;padding:12px;box-sizing:border-box}
+.card div{padding:10px;font-size:13px}
+.card a{color:inherit}
+.price{font-size:16px;font-weight:600;color:#d8c58a}
+.sale{color:#c8c4b8}
+.sale small,.mint,.meta{display:block;color:#9a988f}
+.burned{color:#d28b7a}
+details{margin:12px 0}
+summary{cursor:pointer}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-size:13px}
+td,th{padding:5px 12px;text-align:right;border-bottom:1px solid #282a27}
+td:first-child,th:first-child{text-align:left}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:#1b1d1b}
+.note{color:#d8c58a}
+#salesStatus,#listingsStatus{margin:0 0 8px}
+</style>
+</head>
+<body>
+<h1>Opepen Market</h1>
+<p id="status">Loading…</p>
+<p id="listingsStatus" hidden></p>
+<p id="salesStatus" hidden></p>
+<details open>
+<summary>Edition overview (click a row to filter)</summary>
+<div class="scroll"><table>
+<thead><tr><th>Edition</th><th>Tokens</th><th>Live</th><th>Revealed</th><th>Unrevealed</th><th>Burned</th><th>Owners</th><th>Avg 2024</th><th>Avg 2025</th><th>Avg 2026</th><th>Listed</th><th>Floor (ETH)</th></tr></thead>
+<tbody id="editions"></tbody>
+</table></div>
+</details>
+<details>
+<summary>Set overview (click a row to filter)</summary>
+<div class="scroll"><table>
+<thead><tr><th>Set</th><th>Artist</th><th>Type</th><th>Revealed</th><th>Tokens</th><th>Live</th><th>Burned</th><th>Owners</th><th>Listed</th><th>Floor (ETH)</th></tr></thead>
+<tbody id="sets"></tbody>
+</table></div>
+</details>
+<div class="controls">
+<select id="edition"><option value="">All editions</option></select>
+<select id="reveal">
+<option value="">Revealed and unrevealed</option>
+<option value="1">Revealed</option>
+<option value="0">Unrevealed</option>
+</select>
+<select id="owned">
+<option value="">Live and burned</option>
+<option value="live">Live only</option>
+<option value="burned">Burned only</option>
+</select>
+<select id="set"><option value="">All sets</option></select>
+<select id="artist"><option value="">All artists</option></select>
+<select id="variant"><option value="">All variants</option></select>
+<label><input id="listed" type="checkbox"> Listed only</label>
+<select id="sort">
+<option value="id">Token ID</option>
+<option value="price">Price: low to high</option>
+<option value="mint">Mint date: earliest first</option>
+<option value="reveal">Reveal date: earliest first</option>
+<option value="edition">Edition size: smallest first</option>
+</select>
+<input id="token" type="number" min="1" max="16000" placeholder="Token #">
+</div>
+<p id="sortnote" hidden>Price sort uses the current ETH or WETH listing price, low to high. Unlisted tokens, and listings in other currencies, come after those listings, then by token ID.</p>
+<p id="count"></p>
+<div id="grid"></div>
+<p><button id="more">Show more</button></p>
+<script>
+const $ = id => document.getElementById(id);
+const CONTRACT = '0x6339e5E072086621540D0362C4e3Cea0d643E114';
+let data, listings = {}, sales = {}, shown = 60;
+let listingsReady = false, salesReady = false;
+
+const burned = t => t.b != null || t.o == null;
+const live = t => !burned(t);
+const eth = l => l && ['ETH', 'WETH'].includes(l.currency) ? l.price : Infinity;
+const mintDate = m => {
+  const [y, mo, d] = String(m || '').split('-').map(Number);
+  return y && mo && d ? new Date(y, mo - 1, d).toLocaleDateString() : '';
+};
+const londonYear = ts => +new Intl.DateTimeFormat('en-GB', {timeZone: 'Europe/London', year: 'numeric'}).format(new Date(ts * 1000));
+const short = addr => addr ? addr.slice(0, 6) + '…' + addr.slice(-4) : '';
+
+function mediaUrl(src) {
+  if (!src) return '';
+  if (src.startsWith('ipfs://')) {
+    const path = src.slice(7).replace(/^ipfs\//, '');
+    return 'https://ipfs.vv.xyz/ipfs/' + path.split('/').map(encodeURIComponent).join('/');
+  }
+  return src;
+}
+
+function looksLikeImage(url, type) {
+  if (['png', 'jpeg', 'jpg', 'gif', 'svg', 'webp'].includes(type)) return true;
+  return /\.(png|jpe?g|gif|svg|webp)(\?|$)/i.test(url) || /\/image(\?|$)/.test(url) || /\/render(\?|$)/.test(url);
+}
+
+function avgEth(tokens, year) {
+  if (!salesReady) return '–';
+  const prices = [];
+  for (const t of tokens) {
+    for (const sale of sales[t.id] || []) {
+      if (['ETH', 'WETH'].includes(sale.currency) && londonYear(sale.timestamp) === year) prices.push(sale.price);
+    }
+  }
+  return prices.length ? +(prices.reduce((a, b) => a + b, 0) / prices.length).toFixed(4) : '–';
+}
+
+function floorOf(tokens) {
+  if (!listingsReady) return '–';
+  const prices = tokens.map(t => eth(listings[t.id])).filter(Number.isFinite);
+  return prices.length ? +Math.min(...prices).toFixed(4) : '–';
+}
+
+function listedCount(tokens) {
+  if (!listingsReady) return '–';
+  return tokens.filter(t => listings[t.id]).length;
+}
+
+function ownersOf(tokens) {
+  return new Set(tokens.filter(live).map(t => t.o)).size;
+}
+
+function row(values, onClick) {
+  const tr = document.createElement('tr');
+  for (const v of values) tr.insertCell().textContent = v;
+  if (onClick) tr.onclick = onClick;
+  return tr;
+}
+
+function overview() {
+  $('editions').replaceChildren(...data.editions.map(size => {
+    const group = data.tokens.filter(t => t.e === size);
+    return row([
+      'Ed. ' + size,
+      group.length,
+      group.filter(live).length,
+      group.filter(t => t.r).length,
+      group.filter(t => !t.r).length,
+      group.filter(burned).length,
+      ownersOf(group),
+      avgEth(group, 2024),
+      avgEth(group, 2025),
+      avgEth(group, 2026),
+      listedCount(group),
+      floorOf(group)
+    ], () => { $('edition').value = String(size); shown = 60; render(); });
+  }));
+
+  $('sets').replaceChildren(...data.sets.map(set => {
+    const group = data.tokens.filter(t => t.s === set.id);
+    return row([
+      set.name,
+      set.artist,
+      set.type,
+      mintDate(set.revealed) || set.revealed,
+      group.length,
+      group.filter(live).length,
+      group.filter(burned).length,
+      ownersOf(group),
+      listedCount(group),
+      floorOf(group)
+    ], () => {
+      $('set').value = String(set.id);
+      $('reveal').value = '1';
+      fillVariants();
+      shown = 60;
+      render();
+    });
+  }));
+}
+
+function fillVariants() {
+  const setId = $('set').value;
+  const current = $('variant').value;
+  const names = [...new Set(data.tokens
+    .filter(t => t.v && (!setId || String(t.s) === setId))
+    .map(t => t.v))].sort((a, b) => a.localeCompare(b));
+  $('variant').replaceChildren(new Option('All variants', ''), ...names.map(name => new Option(name, name)));
+  $('variant').value = names.includes(current) ? current : '';
+}
+
+function matches(t) {
+  const id = $('token').value;
+  if (id !== '') return t.id === +id;
+  if ($('edition').value && t.e !== +$('edition').value) return false;
+  if ($('reveal').value !== '' && String(t.r) !== $('reveal').value) return false;
+  if ($('owned').value === 'live' && burned(t)) return false;
+  if ($('owned').value === 'burned' && !burned(t)) return false;
+  if ($('set').value && String(t.s || '') !== $('set').value) return false;
+  if ($('artist').value && t.a !== $('artist').value) return false;
+  if ($('variant').value && t.v !== $('variant').value) return false;
+  if ($('listed').checked && !listings[t.id]) return false;
+  return true;
+}
+
+function mediaNode(t) {
+  const url = mediaUrl(t.i);
+  const fallback = label => {
+    const box = document.createElement('div');
+    box.className = 'media-fallback';
+    box.textContent = label;
+    return box;
+  };
+  if (!url) return fallback('No image');
+  if (t.y === 'mp4' && /\.mp4(\?|$)/i.test(url)) {
+    const video = document.createElement('video');
+    video.src = url;
+    video.muted = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    video.onerror = () => video.replaceWith(fallback('Video unavailable'));
+    return video;
+  }
+  if (!looksLikeImage(url, t.y)) return fallback((t.y || 'media') + ' preview');
+  const img = document.createElement('img');
+  img.loading = 'lazy';
+  img.alt = 'Opepen #' + t.id;
+  img.src = url;
+  img.onerror = () => img.replaceWith(fallback('Image unavailable'));
+  return img;
+}
+
+function line(parent, text, cls) {
+  const span = document.createElement('span');
+  span.style.display = 'block';
+  span.textContent = text;
+  if (cls) span.className = cls;
+  parent.append(span);
+}
+
+function render() {
+  const id = $('token').value;
+  let list = data.tokens.filter(matches);
+  const by = $('sort').value;
+  $('sortnote').hidden = by !== 'price';
+  list.sort((a, b) => by === 'price' ? (eth(listings[a.id]) - eth(listings[b.id]) || a.id - b.id)
+    : by === 'mint' ? (a.m < b.m ? -1 : a.m > b.m ? 1 : a.id - b.id)
+    : by === 'reveal' ? ((a.d || '9999') < (b.d || '9999') ? -1 : (a.d || '9999') > (b.d || '9999') ? 1 : a.id - b.id)
+    : by === 'edition' ? (a.e - b.e || a.id - b.id)
+    : a.id - b.id);
+  $('count').textContent = $('listed').checked && !listingsReady
+    ? 'Listed only needs current listings, which are unavailable.'
+    : list.length.toLocaleString() + ' tokens';
+  $('more').hidden = list.length <= shown;
+  $('grid').replaceChildren(...list.slice(0, shown).map(t => {
+    const card = document.createElement('article');
+    card.className = 'card';
+    card.append(mediaNode(t));
+    const body = document.createElement('div');
+    const link = document.createElement('a');
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.href = 'https://opensea.io/assets/ethereum/' + (data.contract || CONTRACT) + '/' + t.id;
+    link.textContent = '#' + t.id + ' on OpenSea';
+    body.append(link);
+    const info = document.createElement('div');
+    info.style.padding = '4px 0';
+    line(info, 'Edition ' + t.e + (t.r ? ' · Revealed' : ' · Unrevealed'), 'meta');
+    if (burned(t)) line(info, 'Burned · not owned', 'burned');
+    else if (t.o) line(info, 'Owner ' + short(t.o), 'meta');
+    if (t.r) {
+      line(info, [t.n, t.a, t.v].filter(Boolean).join(' · '));
+      if (t.d) line(info, 'Revealed ' + mintDate(t.d), 'mint');
+    }
+    if (t.y && t.y !== 'png') line(info, 'Media ' + t.y, 'meta');
+    if (t.m) line(info, 'Minted ' + mintDate(t.m), 'mint');
+    const listing = listings[t.id];
+    if (listing) line(info, +listing.price.toFixed(4) + ' ' + listing.currency, 'price');
+    const history = sales[t.id] || [];
+    if (history.length) {
+      const last = history[0];
+      const sale = document.createElement('span');
+      sale.className = 'sale';
+      sale.style.display = 'block';
+      sale.textContent = 'Last sale ' + (+last.price.toFixed(4)) + ' ' + last.currency;
+      const when = document.createElement('small');
+      when.textContent = new Date(last.timestamp * 1000).toLocaleDateString() + ' · ' + history.length + ' sale' + (history.length === 1 ? '' : 's');
+      sale.append(when);
+      info.append(sale);
+      if (id !== '') history.slice(1).forEach(s => {
+        const extra = document.createElement('small');
+        extra.style.display = 'block';
+        extra.textContent = (+s.price.toFixed(4)) + ' ' + s.currency + ' · ' + new Date(s.timestamp * 1000).toLocaleDateString();
+        info.append(extra);
+      });
+    } else if (salesReady && id !== '') {
+      line(info, 'No recorded sales', 'meta');
+    }
+    body.append(info);
+    card.append(body);
+    return card;
+  }));
+}
+
+function showStatus(id, text) {
+  $(id).hidden = !text;
+  $(id).textContent = text || '';
+  if (text) $(id).className = 'note';
+}
+
+async function readJson(url) {
+  const response = await fetch(url, {cache: 'no-store'});
+  const text = await response.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch (e) { json = null; }
+  return {ok: response.ok, status: response.status, json};
+}
+
+async function loadSales() {
+  sales = {};
+  salesReady = false;
+  let message = '';
+  try {
+    const file = await readJson('sales.json');
+    if (file.ok && file.json && file.json.sales) {
+      sales = file.json.sales;
+      salesReady = true;
+    }
+  } catch (e) {}
+  try {
+    const liveSales = await readJson('sales.php');
+    if (liveSales.ok && liveSales.json && liveSales.json.sales) {
+      sales = liveSales.json.sales;
+      salesReady = true;
+      message = '';
+    } else if (!salesReady) {
+      message = 'Sale history unavailable: ' + ((liveSales.json && liveSales.json.error) || ('sales.php returned ' + liveSales.status));
+    }
+  } catch (e) {
+    if (!salesReady) message = 'Sale history unavailable: ' + e.message;
+  }
+  if (!salesReady && !message) message = 'Sale history unavailable: sales.json is missing and sales.php did not return sales.';
+  showStatus('salesStatus', salesReady ? '' : message);
+}
+
+async function loadListings() {
+  try {
+    const response = await readJson('listings.php');
+    if (!response.ok || !response.json || !response.json.listings) {
+      throw new Error((response.json && response.json.error) || ('listings.php returned ' + response.status));
+    }
+    const stale = Date.now() - Date.parse(response.json.updated) > 30 * 60000;
+    const now = Date.now() / 1000;
+    listings = Object.fromEntries(Object.entries(response.json.listings).filter(([, listing]) => !listing.ends || listing.ends > now));
+    listingsReady = true;
+    showStatus('listingsStatus', '');
+    $('status').textContent = Object.keys(listings).length + ' listed on OpenSea, updated ' + new Date(response.json.updated).toLocaleString()
+      + (stale ? ' (stale: refresh may be failing)' : '')
+      + '. Owner counts are from block ' + data.block + '. Burned tokens stay in the ID space and are not owned.';
+  } catch (e) {
+    listings = {};
+    listingsReady = false;
+    showStatus('listingsStatus', 'Listings unavailable: ' + e.message);
+    $('status').textContent = data.tokens.length.toLocaleString() + ' Opepen Edition tokens from the snapshot at block ' + data.block
+      + '. ' + data.supply.live.toLocaleString() + ' live, ' + data.supply.burned.toLocaleString() + ' burned, '
+      + data.supply.revealed.toLocaleString() + ' revealed.';
+  }
+  overview();
+  render();
+}
+
+(async () => {
+  try {
+    const response = await fetch('data.json');
+    if (!response.ok) throw new Error('data.json missing');
+    data = await response.json();
+  } catch (e) {
+    $('status').textContent = 'Collection data unavailable: ' + e.message;
+    return;
+  }
+  for (const size of data.editions) $('edition').add(new Option('Edition ' + size, String(size)));
+  for (const set of data.sets) $('set').add(new Option(set.id + ' · ' + set.name, String(set.id)));
+  const artists = [...new Set(data.tokens.map(t => t.a).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  for (const artist of artists) $('artist').add(new Option(artist, artist));
+  fillVariants();
+  for (const id of ['edition', 'reveal', 'owned', 'artist', 'variant', 'listed', 'sort', 'token']) {
+    $(id).addEventListener('input', () => { shown = 60; render(); });
+  }
+  $('set').addEventListener('input', () => { fillVariants(); shown = 60; render(); });
+  $('listed').addEventListener('change', event => {
+    if (event.target.checked) $('sort').value = 'price';
+    else if ($('sort').value === 'price') $('sort').value = 'id';
+    render();
+  });
+  $('more').onclick = () => { shown += 60; render(); };
+  overview();
+  render();
+  $('status').textContent = data.tokens.length.toLocaleString() + ' Opepen Edition tokens loaded. Checking listings and sales…';
+  await loadSales();
+  await loadListings();
+  setInterval(loadListings, 300000);
+})();
+</script>
+</body>
+</html>

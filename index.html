@@ -42,14 +42,14 @@ tbody tr:hover{background:#1b1d1b}
 <details open>
 <summary>Edition overview (click a row to filter)</summary>
 <div class="scroll"><table>
-<thead><tr><th>Edition</th><th>Tokens</th><th>Live</th><th>Revealed</th><th>Unrevealed</th><th>Burned</th><th>Owners</th><th>Avg 2024</th><th>Avg 2025</th><th>Avg 2026</th><th>Listed</th><th>Floor (ETH)</th></tr></thead>
+<thead><tr><th>Edition</th><th>Tokens</th><th>Live</th><th>Revealed</th><th>Unrevealed</th><th>Burned</th><th>Owners</th><th>Listed</th><th>Floor (ETH)</th></tr></thead>
 <tbody id="editions"></tbody>
 </table></div>
 </details>
 <details>
 <summary>Set overview (click a row to filter)</summary>
 <div class="scroll"><table>
-<thead><tr><th>Set</th><th>Artist</th><th>Type</th><th>Revealed</th><th>Tokens</th><th>Live</th><th>Burned</th><th>Owners</th><th>Listed</th><th>Floor (ETH)</th></tr></thead>
+<thead><tr><th>Set</th><th>Artist</th><th>Type</th><th>Revealed</th><th>Tokens</th><th>Live</th><th>Burned</th><th>Owners</th><th>Avg 2024</th><th>Avg 2025</th><th>Avg 2026</th><th>Listed</th><th>Floor (ETH)</th></tr></thead>
 <tbody id="sets"></tbody>
 </table></div>
 </details>
@@ -69,6 +69,7 @@ tbody tr:hover{background:#1b1d1b}
 <select id="artist"><option value="">All artists</option></select>
 <select id="variant"><option value="">All variants</option></select>
 <label><input id="listed" type="checkbox"> Listed only</label>
+<label><input id="hideUnrevealed" type="checkbox"> Hide unrevealed</label>
 <select id="sort">
 <option value="id">Token ID</option>
 <option value="price">Price: low to high</option>
@@ -156,9 +157,6 @@ function overview() {
       group.filter(t => !t.r).length,
       group.filter(burned).length,
       ownersOf(group),
-      avgEth(group, 2024),
-      avgEth(group, 2025),
-      avgEth(group, 2026),
       listedCount(group),
       floorOf(group)
     ], () => { $('edition').value = String(size); shown = 60; render(); });
@@ -175,6 +173,9 @@ function overview() {
       group.filter(live).length,
       group.filter(burned).length,
       ownersOf(group),
+      avgEth(group, 2024),
+      avgEth(group, 2025),
+      avgEth(group, 2026),
       listedCount(group),
       floorOf(group)
     ], () => {
@@ -208,6 +209,7 @@ function matches(t) {
   if ($('artist').value && t.a !== $('artist').value) return false;
   if ($('variant').value && t.v !== $('variant').value) return false;
   if ($('listed').checked && !listings[t.id]) return false;
+  if ($('hideUnrevealed').checked && !t.r) return false;
   return true;
 }
 
@@ -392,7 +394,7 @@ async function loadListings() {
   const artists = [...new Set(data.tokens.map(t => t.a).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   for (const artist of artists) $('artist').add(new Option(artist, artist));
   fillVariants();
-  for (const id of ['edition', 'reveal', 'owned', 'artist', 'variant', 'listed', 'sort', 'token']) {
+  for (const id of ['edition', 'reveal', 'owned', 'artist', 'variant', 'listed', 'hideUnrevealed', 'sort', 'token']) {
     $(id).addEventListener('input', () => { shown = 60; render(); });
   }
   $('set').addEventListener('input', () => { fillVariants(); shown = 60; render(); });

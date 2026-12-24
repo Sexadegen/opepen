@@ -175,7 +175,7 @@ try {
         }
         $next = $body['next'] ?? '';
         $pages++;
-        if ($pages > 400) throw new Exception('OpenSea pagination did not finish');
+        if ($pages > 2000) throw new Exception('OpenSea pagination did not finish');
     } while ($next);
 
     $json = write_sales($sales);

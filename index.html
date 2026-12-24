@@ -31,7 +31,8 @@ td:first-child,th:first-child{text-align:left}
 tbody tr{cursor:pointer}
 tbody tr:hover{background:#1b1d1b}
 .note{color:#d8c58a}
-#salesStatus,#listingsStatus{margin:0 0 8px}
+#salesStatus,#listingsStatus,#downloadStatus{margin:0 0 8px}
+#downloadSales{margin:0 0 12px}
 </style>
 </head>
 <body>
@@ -39,6 +40,8 @@ tbody tr:hover{background:#1b1d1b}
 <p id="status">Loading…</p>
 <p id="listingsStatus" hidden></p>
 <p id="salesStatus" hidden></p>
+<button id="downloadSales" type="button">Download updated sales.json</button>
+<p id="downloadStatus" hidden></p>
 <details>
 <summary>Edition overview (click a row to filter)</summary>
 <div class="scroll"><table>
@@ -265,6 +268,7 @@ function render() {
   $('grid').replaceChildren(...list.slice(0, shown).map(t => {
     const card = document.createElement('article');
     card.className = 'card';
+    card.append(mediaNode(t));
     const body = document.createElement('div');
     const link = document.createElement('a');
     link.target = '_blank';
@@ -272,23 +276,17 @@ function render() {
     link.href = 'https://opensea.io/assets/ethereum/' + (data.contract || CONTRACT) + '/' + t.id;
     link.textContent = '#' + t.id;
     body.append(link);
-    const info = document.createElement('div');
-    info.style.padding = '4px 0';
     if (t.r) {
       const setDetails = [t.n, t.a, t.v].filter(Boolean).join(' · ');
-      if (setDetails) line(info, setDetails);
+      if (setDetails) line(body, setDetails);
     }
-    line(info, 'Edition ' + t.e, 'meta');
-    if (t.r) line(info, t.d ? 'Revealed ' + mintDate(t.d) : 'Revealed', 'mint');
-    else line(info, 'Unrevealed', 'mint');
-    body.append(info);
-    card.append(body);
-    card.append(mediaNode(t));
-    const foot = document.createElement('div');
-    if (t.y) line(foot, 'Media ' + t.y, 'meta');
-    if (burned(t)) line(foot, 'Burned · not owned', 'burned');
+    line(body, 'Edition ' + t.e, 'meta');
+    if (t.r) line(body, t.d ? 'Revealed ' + mintDate(t.d) : 'Revealed', 'mint');
+    else line(body, 'Unrevealed', 'mint');
+    if (t.y) line(body, 'Media ' + t.y, 'meta');
     const listing = listings[t.id];
-    if (listing) line(foot, +listing.price.toFixed(4) + ' ' + listing.currency, 'price');
+    if (listing) line(body, +listing.price.toFixed(4) + ' ' + listing.currency, 'price');
+    if (burned(t)) line(body, 'Burned · not owned', 'burned');
     const history = sales[t.id] || [];
     if (history.length) {
       const last = history[0];
@@ -299,17 +297,17 @@ function render() {
       const when = document.createElement('small');
       when.textContent = new Date(last.timestamp * 1000).toLocaleDateString() + ' · ' + history.length + ' sale' + (history.length === 1 ? '' : 's');
       sale.append(when);
-      foot.append(sale);
+      body.append(sale);
       if (id !== '') history.slice(1).forEach(s => {
         const extra = document.createElement('small');
         extra.style.display = 'block';
         extra.textContent = (+s.price.toFixed(4)) + ' ' + s.currency + ' · ' + new Date(s.timestamp * 1000).toLocaleDateString();
-        foot.append(extra);
+        body.append(extra);
       });
     } else if (salesReady && id !== '') {
-      line(foot, 'No recorded sales', 'meta');
+      line(body, 'No recorded sales', 'meta');
     }
-    card.append(foot);
+    card.append(body);
     return card;
   }));
 }
@@ -328,31 +326,56 @@ async function readJson(url) {
   return {ok: response.ok, status: response.status, json};
 }
 
+function applySales(payload) {
+  sales = payload.sales;
+  salesReady = true;
+  showStatus('salesStatus', '');
+}
+
 async function loadSales() {
   sales = {};
   salesReady = false;
-  let message = '';
   try {
     const file = await readJson('sales.json');
     if (file.ok && file.json && file.json.sales) {
-      sales = file.json.sales;
-      salesReady = true;
+      applySales(file.json);
+      return;
     }
-  } catch (e) {}
-  try {
-    const liveSales = await readJson('sales.php');
-    if (liveSales.ok && liveSales.json && liveSales.json.sales) {
-      sales = liveSales.json.sales;
-      salesReady = true;
-      message = '';
-    } else if (!salesReady) {
-      message = 'Sale history unavailable: ' + ((liveSales.json && liveSales.json.error) || ('sales.php returned ' + liveSales.status));
-    }
+    showStatus('salesStatus', 'Sale history unavailable: ' + (file.ok ? 'sales.json did not return sales.' : 'sales.json returned ' + file.status));
   } catch (e) {
-    if (!salesReady) message = 'Sale history unavailable: ' + e.message;
+    showStatus('salesStatus', 'Sale history unavailable: ' + e.message);
   }
-  if (!salesReady && !message) message = 'Sale history unavailable: sales.json is missing and sales.php did not return sales.';
-  showStatus('salesStatus', salesReady ? '' : message);
+}
+
+async function downloadSales() {
+  const button = $('downloadSales');
+  button.disabled = true;
+  showStatus('downloadStatus', 'Updating sales.json…');
+  try {
+    const response = await fetch('sales.php?download=1', {cache: 'no-store'});
+    const text = await response.text();
+    let json = null;
+    try { json = text ? JSON.parse(text) : null; } catch (e) { json = null; }
+    if (!response.ok || !json || !json.sales) {
+      throw new Error((json && json.error) || ('sales.php returned ' + response.status));
+    }
+    const blob = new Blob([text], {type: 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'sales.json';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    applySales(json);
+    overview();
+    render();
+    showStatus('downloadStatus', 'Downloaded sales.json. Replace the file on the server to keep this history.');
+  } catch (e) {
+    showStatus('downloadStatus', 'Could not update sales.json: ' + e.message);
+  }
+  button.disabled = false;
 }
 
 async function loadListings() {
@@ -405,11 +428,14 @@ async function loadListings() {
     render();
   });
   $('more').onclick = () => { shown += 60; render(); };
+  $('downloadSales').onclick = downloadSales;
   overview();
   render();
   $('status').textContent = data.tokens.length.toLocaleString() + ' Opepen Edition tokens loaded. Checking listings and sales…';
-  await loadSales();
   await loadListings();
+  await loadSales();
+  overview();
+  render();
   setInterval(loadListings, 300000);
 })();
 </script>

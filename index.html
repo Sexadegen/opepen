@@ -11,7 +11,6 @@ h1{margin:0;font-size:26px}
 p{color:#9a988f;margin:4px 0 16px}
 .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}
 select,input,button{background:#1b1d1b;color:inherit;border:1px solid #333630;border-radius:6px;padding:7px 10px;font:inherit}
-input[type=number]{width:90px}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px}
 .card{background:#171917;border-radius:8px;overflow:hidden}
 .card img,.card video,.media-fallback{width:100%;aspect-ratio:1;object-fit:contain;display:block;background:#222}
@@ -58,29 +57,13 @@ tbody tr:hover{background:#1b1d1b}
 </details>
 <div class="controls">
 <select id="edition"><option value="">All editions</option></select>
-<select id="reveal">
-<option value="">Revealed and unrevealed</option>
-<option value="1">Revealed</option>
-<option value="0">Unrevealed</option>
-</select>
-<select id="owned">
-<option value="">Live and burned</option>
-<option value="live">Live only</option>
-<option value="burned">Burned only</option>
-</select>
 <select id="set"><option value="">All sets</option></select>
 <select id="artist"><option value="">All artists</option></select>
-<select id="variant"><option value="">All variants</option></select>
-<label><input id="listed" type="checkbox"> Listed only</label>
-<label><input id="hideUnrevealed" type="checkbox"> Hide unrevealed</label>
+<label><input id="listed" type="checkbox" checked> Listed only</label>
+<label><input id="hideUnrevealed" type="checkbox" checked> Hide unrevealed</label>
 <select id="sort">
-<option value="id">Token ID</option>
-<option value="price">Price: low to high</option>
-<option value="mint">Mint date: earliest first</option>
-<option value="reveal">Reveal date: earliest first</option>
-<option value="edition">Edition size: smallest first</option>
+<option value="price" selected>Price: low to high</option>
 </select>
-<input id="token" type="number" min="1" max="16000" placeholder="Token #">
 </div>
 <p id="sortnote" hidden>Price sort uses the current ETH or WETH listing price, low to high. Unlisted tokens, and listings in other currencies, come after those listings, then by token ID.</p>
 <p id="count"></p>
@@ -182,34 +165,16 @@ function overview() {
       floorOf(group)
     ], () => {
       $('set').value = String(set.id);
-      $('reveal').value = '1';
-      fillVariants();
       shown = 60;
       render();
     });
   }));
 }
 
-function fillVariants() {
-  const setId = $('set').value;
-  const current = $('variant').value;
-  const names = [...new Set(data.tokens
-    .filter(t => t.v && (!setId || String(t.s) === setId))
-    .map(t => t.v))].sort((a, b) => a.localeCompare(b));
-  $('variant').replaceChildren(new Option('All variants', ''), ...names.map(name => new Option(name, name)));
-  $('variant').value = names.includes(current) ? current : '';
-}
-
 function matches(t) {
-  const id = $('token').value;
-  if (id !== '') return t.id === +id;
   if ($('edition').value && t.e !== +$('edition').value) return false;
-  if ($('reveal').value !== '' && String(t.r) !== $('reveal').value) return false;
-  if ($('owned').value === 'live' && burned(t)) return false;
-  if ($('owned').value === 'burned' && !burned(t)) return false;
   if ($('set').value && String(t.s || '') !== $('set').value) return false;
   if ($('artist').value && t.a !== $('artist').value) return false;
-  if ($('variant').value && t.v !== $('variant').value) return false;
   if ($('listed').checked && !listings[t.id]) return false;
   if ($('hideUnrevealed').checked && !t.r) return false;
   return true;
@@ -252,14 +217,10 @@ function line(parent, text, cls) {
 }
 
 function render() {
-  const id = $('token').value;
   let list = data.tokens.filter(matches);
   const by = $('sort').value;
   $('sortnote').hidden = by !== 'price';
   list.sort((a, b) => by === 'price' ? (eth(listings[a.id]) - eth(listings[b.id]) || a.id - b.id)
-    : by === 'mint' ? (a.m < b.m ? -1 : a.m > b.m ? 1 : a.id - b.id)
-    : by === 'reveal' ? ((a.d || '9999') < (b.d || '9999') ? -1 : (a.d || '9999') > (b.d || '9999') ? 1 : a.id - b.id)
-    : by === 'edition' ? (a.e - b.e || a.id - b.id)
     : a.id - b.id);
   $('count').textContent = $('listed').checked && !listingsReady
     ? 'Listed only needs current listings, which are unavailable.'
@@ -298,14 +259,6 @@ function render() {
       when.textContent = new Date(last.timestamp * 1000).toLocaleDateString() + ' · ' + history.length + ' sale' + (history.length === 1 ? '' : 's');
       sale.append(when);
       body.append(sale);
-      if (id !== '') history.slice(1).forEach(s => {
-        const extra = document.createElement('small');
-        extra.style.display = 'block';
-        extra.textContent = (+s.price.toFixed(4)) + ' ' + s.currency + ' · ' + new Date(s.timestamp * 1000).toLocaleDateString();
-        body.append(extra);
-      });
-    } else if (salesReady && id !== '') {
-      line(body, 'No recorded sales', 'meta');
     }
     card.append(body);
     return card;
@@ -417,16 +370,9 @@ async function loadListings() {
   for (const set of data.sets) $('set').add(new Option(set.id + ' · ' + set.name, String(set.id)));
   const artists = [...new Set(data.tokens.map(t => t.a).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   for (const artist of artists) $('artist').add(new Option(artist, artist));
-  fillVariants();
-  for (const id of ['edition', 'reveal', 'owned', 'artist', 'variant', 'listed', 'hideUnrevealed', 'sort', 'token']) {
+  for (const id of ['edition', 'set', 'artist', 'listed', 'hideUnrevealed', 'sort']) {
     $(id).addEventListener('input', () => { shown = 60; render(); });
   }
-  $('set').addEventListener('input', () => { fillVariants(); shown = 60; render(); });
-  $('listed').addEventListener('change', event => {
-    if (event.target.checked) $('sort').value = 'price';
-    else if ($('sort').value === 'price') $('sort').value = 'id';
-    render();
-  });
   $('more').onclick = () => { shown += 60; render(); };
   $('downloadSales').onclick = downloadSales;
   overview();
